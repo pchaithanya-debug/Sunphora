@@ -5,11 +5,15 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Leaf, Menu, X, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { COMPANY, NAV } from "@/lib/site-content";
+import { COMPANY, NAV as DEFAULT_NAV } from "@/lib/site-content";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 
-export function SiteHeader() {
+export type NavItem = { label: string; href: string };
+export type FooterLink = { label: string; href: string };
+export type FooterSection = { title: string; links: FooterLink[] };
+
+export function SiteHeader({ nav = DEFAULT_NAV }: { nav?: NavItem[] }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const { isAuthenticated } = useAuth();
@@ -24,7 +28,7 @@ export function SiteHeader() {
           </div>
         </Link>
         <nav className="hidden items-center gap-5 lg:flex">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link key={item.href} href={item.href} className={cn("text-sm font-medium transition-colors hover:text-brand-700", pathname === item.href ? "text-brand-700" : "text-slate-600")}>{item.label}</Link>
           ))}
         </nav>
@@ -39,7 +43,7 @@ export function SiteHeader() {
       {open ? (
         <div className="border-t border-ink-200 bg-white px-4 py-4 lg:hidden">
           <nav className="flex flex-col gap-1">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <Link key={item.href} href={item.href} onClick={() => setOpen(false)} className={cn("rounded-lg px-3 py-2 text-sm font-medium", pathname===item.href?"bg-brand-50 text-brand-700":"text-slate-700 hover:bg-ink-50")}>{item.label}</Link>
             ))}
           </nav>
@@ -53,7 +57,13 @@ export function SiteHeader() {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ sections }: { sections?: FooterSection[] }) {
+  const defaultSections: FooterSection[] = [
+    { title: "Company", links: [ {label:"About Us",href:"/about"},{label:"Services",href:"/services"},{label:"Blog & Insights",href:"/blog"},{label:"Careers",href:"/careers"},{label:"Contact Us",href:"/contact"} ] },
+    { title: "Resources", links: [ {label:"Clients & Partners",href:"/clients-partners"},{label:"Testimonials",href:"/testimonials"},{label:"FAQs",href:"/faqs"},{label:"Platform Login",href:"/login"},{label:"Create Account",href:"/register"} ] },
+    { title: "Legal & Contact", links: [ {label:"Privacy Policy",href:"/privacy-policy"},{label:"Terms of Service",href:"/terms-of-service"},{label:"Send an Enquiry",href:"/contact"} ] },
+  ];
+  const cols = (sections && sections.length ? sections : defaultSections).slice(0,3);
   return (
     <footer className="border-t border-ink-200 bg-white">
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:px-6 lg:grid-cols-4 lg:px-8">
@@ -64,35 +74,15 @@ export function SiteFooter() {
           </div>
           <p className="mt-3 text-sm leading-relaxed text-slate-600">{COMPANY.description}</p>
         </div>
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Company</p>
-          <div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
-            <Link href="/about" className="hover:text-brand-700">About Us</Link>
-            <Link href="/services" className="hover:text-brand-700">Services</Link>
-            <Link href="/blog" className="hover:text-brand-700">Blog &amp; Insights</Link>
-            <Link href="/careers" className="hover:text-brand-700">Careers</Link>
-            <Link href="/contact" className="hover:text-brand-700">Contact Us</Link>
+        {cols.map((section) => (
+          <div key={section.title}>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">{section.title}</p>
+            <div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
+              {section.links.map((l) => <Link key={`${l.href}-${l.label}`} href={l.href} className="hover:text-brand-700">{l.label}</Link>)}
+            </div>
+            {section.title.toLowerCase().includes("legal") ? <p className="mt-4 text-xs leading-relaxed text-slate-500">Contact details are published here when verified by the SunPhora team.</p> : null}
           </div>
-        </div>
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Resources</p>
-          <div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
-            <Link href="/clients-partners" className="hover:text-brand-700">Clients &amp; Partners</Link>
-            <Link href="/testimonials" className="hover:text-brand-700">Testimonials</Link>
-            <Link href="/faqs" className="hover:text-brand-700">FAQs</Link>
-            <Link href="/login" className="hover:text-brand-700">Platform Login</Link>
-            <Link href="/register" className="hover:text-brand-700">Create Account</Link>
-          </div>
-        </div>
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Legal &amp; Contact</p>
-          <div className="mt-3 flex flex-col gap-2 text-sm text-slate-600">
-            <Link href="/privacy-policy" className="hover:text-brand-700">Privacy Policy</Link>
-            <Link href="/terms-of-service" className="hover:text-brand-700">Terms of Service</Link>
-            <Link href="/contact" className="hover:text-brand-700">Send an Enquiry</Link>
-          </div>
-          <p className="mt-4 text-xs leading-relaxed text-slate-500">Contact details are published here when verified by the SunPhora team.</p>
-        </div>
+        ))}
       </div>
       <div className="border-t border-ink-100">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-xs text-slate-500 sm:flex-row sm:px-6 lg:px-8">
@@ -104,12 +94,12 @@ export function SiteFooter() {
   );
 }
 
-export function SiteShell({ children }: { children: React.ReactNode }) {
+export function SiteShell({ children, nav, footerSections }: { children: React.ReactNode; nav?: NavItem[]; footerSections?: FooterSection[] }) {
   return (
     <div className="min-h-screen bg-canvas text-ink-900">
-      <SiteHeader />
+      <SiteHeader nav={nav} />
       <main>{children}</main>
-      <SiteFooter />
+      <SiteFooter sections={footerSections} />
     </div>
   );
 }

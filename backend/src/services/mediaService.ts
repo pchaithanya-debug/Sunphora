@@ -36,12 +36,14 @@ export const mediaService = {
     fs.writeFileSync(path.join(dir, fileName), buf);
     const urlPath = isPublic ? `/uploads/public/${fileName}` : `/uploads/private/${fileName}`;
     const doc = await MediaAssetModel.create({ originalName: safeBase, fileName, mimeType, size: buf.length, kind, isPublic, alt: input.alt?.trim() || undefined, urlPath, uploadedBy: input.uploadedBy });
-    return doc.toJSON();
+    const json = doc.toJSON() as Record<string, unknown>;
+    return { ...json, url: urlPath };
   },
   async list(kind?: string) {
     const filter: Record<string, unknown> = {};
     if (kind) filter.kind = kind;
-    return MediaAssetModel.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+    const items = await MediaAssetModel.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+    return items.map((m: any) => ({ ...m, id: String(m._id ?? m.id), url: m.urlPath }));
   },
   async remove(id: string) {
     const doc = await MediaAssetModel.findById(id).lean();

@@ -50,7 +50,7 @@ export const websiteController = {
     const internalNotes = (req.body as Record<string, unknown>)?.internalNotes;
     const updates: Record<string, unknown> = {};
     if (status) {
-      if (!['NEW','IN_PROGRESS','RESOLVED'].includes(status)) throw badRequest('Invalid status');
+      if (!['NEW','IN_REVIEW','IN_PROGRESS','RESPONDED','RESOLVED','CLOSED'].includes(status)) throw badRequest('Invalid status');
       updates.status = status;
     }
     if (internalNotes !== undefined) updates.internalNotes = String(internalNotes);

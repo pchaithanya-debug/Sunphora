@@ -6,7 +6,7 @@ function apiBase() {
   const origin = process.env.SUNPHORA_API_ORIGIN?.trim().replace(/\/+$/, "");
   if (origin) return `${origin}/api/v1`;
   if (typeof window !== "undefined") return "/api/v1";
-  return "http://127.0.0.1:5000/api/v1";
+  return "http://127.0.0.1:4000/api/v1";
 }
 
 export async function getCmsList(kind: string): Promise<CmsEntry[]> {

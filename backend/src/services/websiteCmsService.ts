@@ -23,13 +23,27 @@ export const websiteCmsService = {
   },
   async upsert(actorId: string, payload: any) {
     const kind = String(payload.kind || '').trim();
-    const slug = String(payload.slug || '').trim();
     if (!KINDS.has(kind)) throw new AppError(400, 'INVALID_KIND', 'Unknown content kind');
-    if (!slug) throw new AppError(400, 'INVALID_SLUG', 'Slug is required');
     const status = payload.status === 'PUBLISHED' ? 'PUBLISHED' : payload.status === 'ARCHIVED' ? 'ARCHIVED' : 'DRAFT';
+    const base = {
+      title: payload.title ?? payload.slug ?? 'Untitled',
+      status,
+      order: Number(payload.order ?? 0),
+      data: payload.data ?? {},
+      seo: payload.seo ?? {},
+      updatedBy: actorId,
+      publishedAt: status === 'PUBLISHED' ? new Date() : undefined,
+    };
+    if (payload.id) {
+      const doc = await CmsEntryModel.findOneAndUpdate({ _id: payload.id, kind }, { $set: base }, { new: true }).lean();
+      if (!doc) throw notFound('Content not found');
+      return doc;
+    }
+    const slug = String(payload.slug || '').trim();
+    if (!slug) throw new AppError(400, 'INVALID_SLUG', 'Slug is required');
     const doc = await CmsEntryModel.findOneAndUpdate(
       { kind, slug },
-      { $set: { title: payload.title ?? slug, status, order: Number(payload.order ?? 0), data: payload.data ?? {}, seo: payload.seo ?? {}, updatedBy: actorId, publishedAt: status === 'PUBLISHED' ? new Date() : undefined } },
+      { $set: { ...base, title: payload.title ?? slug } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ).lean();
     return doc;

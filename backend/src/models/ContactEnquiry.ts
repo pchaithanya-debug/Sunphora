@@ -9,7 +9,7 @@ const schema = new Schema({
   enquiryType: { type: String, required: true, trim: true, maxlength: 80 },
   subject: { type: String, required: true, trim: true, maxlength: 160 },
   message: { type: String, required: true, trim: true, maxlength: 4000 },
-  status: { type: String, enum: ['NEW','IN_PROGRESS','RESOLVED'], default: 'NEW', index: true },
+  status: { type: String, enum: ['NEW','IN_REVIEW','IN_PROGRESS','RESPONDED','RESOLVED','CLOSED'], default: 'NEW', index: true },
   internalNotes: { type: String, trim: true, maxlength: 4000 },
 }, { timestamps: true });
 applyJsonTransform(schema);
