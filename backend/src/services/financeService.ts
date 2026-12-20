@@ -15,6 +15,7 @@ import { buildPaginationMeta } from '../utils/response';
 import { auditService } from './auditService';
 import { notificationService } from './notificationService';
 import { installationService, type Actor } from './installationService';
+import { emitToRole, emitToUser } from './realtime';
 
 const FINANCE_ROLES = ['SUPER_ADMIN', 'FINANCE'];
 
@@ -33,7 +34,7 @@ export const financeService = {
     const filter: Record<string, unknown> = {};
     if (query.active !== undefined) filter.active = query.active === 'true';
     if (query.search) filter.name = { $regex: String(query.search), $options: 'i' };
-    return FinancingPlanModel.find(filter).sort({ active: -1, createdAt: -1 }).lean();
+    return FinancingPlanModel.find(filter).sort({ active: -1, createdAt: -1 });
   },
 
   async createPlan(actor: Actor, input: Record<string, unknown>, req?: Request) {
@@ -68,6 +69,23 @@ export const financeService = {
     return plan;
   },
 
+  async deletePlan(actor: Actor, id: string, req?: Request) {
+    if (!FINANCE_ROLES.includes(actor.role)) throw forbidden('Only financial officers can manage financing plans');
+    const plan = await FinancingPlanModel.findById(id);
+    if (!plan) throw notFound('Financing plan not found');
+    const linked = await LoanApplicationModel.exists({ plan: plan._id });
+    if (linked) {
+      if (!plan.active) return plan;
+      plan.active = false;
+      await plan.save();
+      await auditService.log({ req, action: 'FINANCING_PLAN_DEACTIVATED', entityType: 'FinancingPlan', entityId: id, changes: { active: false } });
+      return plan;
+    }
+    await plan.deleteOne();
+    await auditService.log({ req, action: 'FINANCING_PLAN_DELETED', entityType: 'FinancingPlan', entityId: id, changes: { name: plan.name } });
+    return { id, deleted: true };
+  },
+
   async apply(
     actor: Actor,
     input: {
@@ -85,6 +103,9 @@ export const financeService = {
     const installation = await installationService.assertRead(actor, input.installationId);
     if (String(installation.farmer ?? '') !== actor.id) {
       throw forbidden('You can only apply for financing on installations assigned to you');
+    }
+    if (!installation.active) {
+      throw new AppError(400, 'INSTALLATION_INACTIVE', 'Cannot apply for financing on an inactive installation');
     }
     const plan = await FinancingPlanModel.findById(input.planId);
     if (!plan || !plan.active) throw new AppError(400, 'PLAN_UNAVAILABLE', 'Selected financing plan is not available');
@@ -142,6 +163,10 @@ export const financeService = {
       message: `${loan.code} submitted for ${installation.name} (₹${(input.requestedAmountPaise / 100).toLocaleString('en-IN')}).`,
       link: `/financing/${String(loan._id)}`,
     });
+    const payload = { loanId: String(loan._id), status: loan.status };
+    emitToRole('FINANCE', 'finance:updated', payload);
+    emitToRole('SUPER_ADMIN', 'finance:updated', payload);
+    emitToUser(actor.id, 'finance:updated', payload);
     return loan;
   },
 
@@ -149,15 +174,16 @@ export const financeService = {
     const { page, limit, skip } = parsePagination(query);
     const filter: Record<string, unknown> = {};
     if (query.status) filter.status = query.status;
-    if (query.farmer) filter.farmer = new Types.ObjectId(String(query.farmer));
-    if (query.installation) filter.installation = new Types.ObjectId(String(query.installation));
     if (actor.role === 'FARMER') {
       filter.farmer = new Types.ObjectId(actor.id);
     } else if (actor.role === 'OWNER') {
       const ids = await InstallationModel.find({ owner: actor.id }).distinct('_id');
       filter.installation = { $in: ids };
-    } else if (!FINANCE_ROLES.includes(actor.role) && actor.role !== 'TECHNICIAN') {
-      filter.farmer = new Types.ObjectId(actor.id);
+    } else if (FINANCE_ROLES.includes(actor.role)) {
+      if (query.farmer) filter.farmer = new Types.ObjectId(String(query.farmer));
+      if (query.installation) filter.installation = new Types.ObjectId(String(query.installation));
+    } else {
+      return { items: [], meta: buildPaginationMeta(page, limit, 0) };
     }
     if (query.search) {
       const term = String(query.search).trim();
@@ -192,12 +218,13 @@ export const financeService = {
     if (!allowed) throw forbidden('You do not have access to this application');
     const [schedule, payments, subsidy] = await Promise.all([
       RepaymentScheduleModel.findOne({ loan: loan._id }).lean(),
-      PaymentModel.find({ loan: loan._id }).sort({ paidAt: -1 }).lean(),
+      PaymentModel.find({ loan: loan._id }).sort({ paidAt: -1 }),
       SubsidyModel.findOne({ loan: loan._id }).lean(),
     ]);
     const patchedSchedule = schedule
       ? {
           ...schedule,
+          id: String((schedule as { _id: unknown })._id),
           instalments: schedule.instalments.map((inst) => {
             const total = Number(inst.totalPaise ?? 0);
             const paid = Number(inst.paidPaise ?? 0);
@@ -209,7 +236,7 @@ export const financeService = {
           }),
         }
       : null;
-    return { loan: loan.toJSON(), schedule: patchedSchedule, payments, subsidy };
+    return { loan: loan.toJSON(), schedule: patchedSchedule, payments, subsidy: subsidy ? { ...subsidy, id: String((subsidy as { _id: unknown })._id) } : null };
   },
 
   async review(
@@ -222,30 +249,52 @@ export const financeService = {
     const loan = await LoanApplicationModel.findById(id);
     if (!loan) throw notFound('Loan application not found');
     if (!['SUBMITTED', 'UNDER_REVIEW'].includes(loan.status)) {
-      throw new AppError(400, 'INVALID_STATE', 'Only submitted applications can be reviewed');
+      throw new AppError(409, 'ALREADY_REVIEWED', 'This application has already been reviewed');
     }
     const plan = await FinancingPlanModel.findById(loan.plan);
     if (!plan) throw notFound('Financing plan not found');
 
     if (input.action === 'UNDER_REVIEW') {
-      loan.status = 'UNDER_REVIEW';
-      loan.reviewedBy = new Types.ObjectId(actor.id);
-      loan.reviewedAt = new Date();
-      if (input.notes) loan.notes = input.notes;
-      await loan.save();
-      await auditService.log({ req, action: 'LOAN_UNDER_REVIEW', entityType: 'LoanApplication', entityId: id });
+      const updated = await LoanApplicationModel.findOneAndUpdate(
+        { _id: id, status: 'SUBMITTED' },
+        { $set: { status: 'UNDER_REVIEW', reviewedBy: new Types.ObjectId(actor.id), reviewedAt: new Date(), ...(input.notes ? { notes: input.notes } : {}) } },
+        { new: true },
+      );
+      if (!updated) {
+        if (loan.status === 'UNDER_REVIEW') return this.getLoan(actor, id);
+        throw new AppError(409, 'INVALID_STATE', 'Only submitted applications can be marked under review');
+      }
+      await auditService.log({ req, action: 'LOAN_UNDER_REVIEW', entityType: 'LoanApplication', entityId: id, changes: { status: 'UNDER_REVIEW' } });
+      await notifyFarmer(String(updated.farmer), 'Financing application under review', `${updated.code} is now under review.`, `/financing/${id}`, 'INFO');
+      const payload = { loanId: id, status: 'UNDER_REVIEW' };
+      emitToUser(String(updated.farmer), 'finance:updated', payload);
+      emitToRole('FINANCE', 'finance:updated', payload);
+      emitToRole('SUPER_ADMIN', 'finance:updated', payload);
       return this.getLoan(actor, id);
     }
 
     if (input.action === 'REJECT') {
       if (!input.rejectionReason) throw new AppError(400, 'REASON_REQUIRED', 'A rejection reason is required');
-      loan.status = 'REJECTED';
-      loan.rejectionReason = input.rejectionReason;
-      loan.reviewedBy = new Types.ObjectId(actor.id);
-      loan.reviewedAt = new Date();
-      await loan.save();
+      const updated = await LoanApplicationModel.findOneAndUpdate(
+        { _id: id, status: { $in: ['SUBMITTED', 'UNDER_REVIEW'] } },
+        {
+          $set: {
+            status: 'REJECTED',
+            rejectionReason: input.rejectionReason,
+            reviewedBy: new Types.ObjectId(actor.id),
+            reviewedAt: new Date(),
+            ...(input.notes ? { notes: input.notes } : {}),
+          },
+        },
+        { new: true },
+      );
+      if (!updated) throw new AppError(409, 'ALREADY_REVIEWED', 'This application has already been reviewed');
       await auditService.log({ req, action: 'LOAN_REJECTED', entityType: 'LoanApplication', entityId: id, changes: { reason: input.rejectionReason } });
-      await notifyFarmer(String(loan.farmer), 'Financing application rejected', `${loan.code} was rejected: ${input.rejectionReason}`, `/financing/${id}`, 'WARNING');
+      await notifyFarmer(String(updated.farmer), 'Financing application rejected', `${updated.code} was rejected: ${input.rejectionReason}`, `/financing/${id}`, 'WARNING');
+      const payload = { loanId: id, status: 'REJECTED' };
+      emitToUser(String(updated.farmer), 'finance:updated', payload);
+      emitToRole('FINANCE', 'finance:updated', payload);
+      emitToRole('SUPER_ADMIN', 'finance:updated', payload);
       return this.getLoan(actor, id);
     }
 
@@ -261,57 +310,84 @@ export const financeService = {
     const principal = approvedAmount - subsidy;
     if (principal <= 0) throw new AppError(400, 'INVALID_PRINCIPAL', 'Subsidy covers the entire approved amount; nothing to finance');
 
-    const amortisation = generateAmortisation(principal, plan.annualInterestRate, plan.tenureMonths, plan.frequency, new Date());
-    const schedule = await RepaymentScheduleModel.create({
-      loan: loan._id,
-      frequency: plan.frequency,
-      instalments: amortisation.instalments.map((inst) => ({
-        no: inst.no,
-        dueDate: inst.dueDate,
-        principalPaise: inst.principalPaise,
-        interestPaise: inst.interestPaise,
-        totalPaise: inst.totalPaise,
-        paidPaise: 0,
-        status: 'PENDING',
-      })),
-      totals: {
-        principalPaise: principal,
-        interestPaise: amortisation.totalInterestPaise,
-        totalPaise: amortisation.totalPayablePaise,
-      },
-      generatedAt: new Date(),
-    });
+    const claim = await LoanApplicationModel.findOneAndUpdate(
+      { _id: id, status: { $in: ['SUBMITTED', 'UNDER_REVIEW'] } },
+      { $set: { status: 'UNDER_REVIEW', reviewedBy: new Types.ObjectId(actor.id), reviewedAt: new Date() } },
+      { new: true },
+    );
+    if (!claim) throw new AppError(409, 'ALREADY_REVIEWED', 'This application has already been reviewed');
 
+    const amortisation = generateAmortisation(principal, plan.annualInterestRate, plan.tenureMonths, plan.frequency, new Date());
+    let schedule;
     try {
-      loan.status = 'APPROVED';
-      loan.approvedAmountPaise = approvedAmount;
-      loan.subsidyPaise = subsidy;
-      loan.principalPaise = principal;
-      loan.annualInterestRate = plan.annualInterestRate;
-      loan.tenureMonths = plan.tenureMonths;
-      loan.frequency = plan.frequency;
-      loan.totalPayablePaise = amortisation.totalPayablePaise;
-      loan.outstandingBalancePaise = amortisation.totalPayablePaise;
-      loan.repaymentSchedule = schedule._id;
-      loan.reviewedBy = new Types.ObjectId(actor.id);
-      loan.reviewedAt = new Date();
-      if (input.notes) loan.notes = input.notes;
-      await loan.save();
+      schedule = await RepaymentScheduleModel.create({
+        loan: loan._id,
+        frequency: plan.frequency,
+        instalments: amortisation.instalments.map((inst) => ({
+          no: inst.no,
+          dueDate: inst.dueDate,
+          principalPaise: inst.principalPaise,
+          interestPaise: inst.interestPaise,
+          totalPaise: inst.totalPaise,
+          paidPaise: 0,
+          status: 'PENDING',
+        })),
+        totals: {
+          principalPaise: principal,
+          interestPaise: amortisation.totalInterestPaise,
+          totalPaise: amortisation.totalPayablePaise,
+        },
+        generatedAt: new Date(),
+      });
     } catch (error) {
-      await RepaymentScheduleModel.deleteOne({ _id: schedule._id });
+      await LoanApplicationModel.updateOne({ _id: id, status: 'UNDER_REVIEW' }, { $set: { status: loan.status } });
       throw error;
     }
 
-    await SubsidyModel.create({
-      loan: loan._id,
-      farmer: loan.farmer,
-      percent: plan.subsidyPercent,
-      amountPaise: subsidy,
-      status: 'APPROVED',
-      approvedBy: actor.id,
-      approvedAt: new Date(),
-      note: `Subsidy applied under plan ${plan.name}`,
-    });
+    try {
+      const approved = await LoanApplicationModel.findOneAndUpdate(
+        { _id: id, status: 'UNDER_REVIEW' },
+        {
+          $set: {
+            status: 'APPROVED',
+            approvedAmountPaise: approvedAmount,
+            subsidyPaise: subsidy,
+            principalPaise: principal,
+            annualInterestRate: plan.annualInterestRate,
+            tenureMonths: plan.tenureMonths,
+            frequency: plan.frequency,
+            totalPayablePaise: amortisation.totalPayablePaise,
+            outstandingBalancePaise: amortisation.totalPayablePaise,
+            repaymentSchedule: schedule._id,
+            reviewedBy: new Types.ObjectId(actor.id),
+            reviewedAt: new Date(),
+            ...(input.notes ? { notes: input.notes } : { notes: loan.notes }),
+          },
+        },
+        { new: true },
+      );
+      if (!approved) throw new AppError(409, 'ALREADY_REVIEWED', 'This application has already been reviewed');
+      await SubsidyModel.findOneAndUpdate(
+        { loan: loan._id },
+        {
+          $setOnInsert: {
+            loan: loan._id,
+            farmer: loan.farmer,
+            percent: plan.subsidyPercent,
+            amountPaise: subsidy,
+            status: 'APPROVED',
+            approvedBy: actor.id,
+            approvedAt: new Date(),
+            note: `Subsidy applied under plan ${plan.name}`,
+          },
+        },
+        { upsert: true, new: true },
+      );
+    } catch (error) {
+      await RepaymentScheduleModel.deleteOne({ _id: schedule._id });
+      await LoanApplicationModel.updateOne({ _id: id, status: 'UNDER_REVIEW' }, { $set: { status: loan.status, repaymentSchedule: undefined } });
+      throw error;
+    }
 
     await auditService.log({
       req,
@@ -327,6 +403,10 @@ export const financeService = {
       `/financing/${id}`,
       'SUCCESS',
     );
+    const payload = { loanId: id, status: 'APPROVED' };
+    emitToUser(String(loan.farmer), 'finance:updated', payload);
+    emitToRole('FINANCE', 'finance:updated', payload);
+    emitToRole('SUPER_ADMIN', 'finance:updated', payload);
     return this.getLoan(actor, id);
   },
 
@@ -352,26 +432,64 @@ export const financeService = {
     }
     if (input.amountPaise <= 0) throw new AppError(400, 'INVALID_AMOUNT', 'Payment amount must be greater than zero');
 
-    const payment = await PaymentModel.create({
-      loan: loan._id,
-      schedule: schedule._id,
-      instalmentNo: instalment.no,
-      amountPaise: input.amountPaise,
-      method: input.method ?? 'SIMULATED',
-      reference: input.reference,
-      paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
-      recordedBy: actor.id,
-      note: input.note,
-    });
+    const currentPaid = Number(instalment.paidPaise ?? 0);
+    const nextPaid = currentPaid + input.amountPaise;
+    const paidInFull = nextPaid >= Number(instalment.totalPaise ?? 0);
+    const claimed = await RepaymentScheduleModel.findOneAndUpdate(
+      {
+        _id: schedule._id,
+        'instalments.no': instalment.no,
+        'instalments.paidPaise': currentPaid,
+      },
+      {
+        $set: {
+          'instalments.$.paidPaise': nextPaid,
+          'instalments.$.status': paidInFull ? 'PAID' : 'PARTIALLY_PAID',
+          ...(paidInFull ? { 'instalments.$.paidAt': new Date() } : {}),
+        },
+      },
+      { new: true },
+    );
+    if (!claimed) throw new AppError(409, 'PAYMENT_CONFLICT', 'This instalment changed while recording the payment. Please retry.');
 
-    instalment.paidPaise = (instalment.paidPaise ?? 0) + input.amountPaise;
-    instalment.status = instalment.paidPaise >= instalment.totalPaise ? 'PAID' : 'PARTIALLY_PAID';
-    if (instalment.status === 'PAID') instalment.paidAt = new Date();
-    await schedule.save();
+    let payment;
+    try {
+      payment = await PaymentModel.create({
+        loan: loan._id,
+        schedule: schedule._id,
+        instalmentNo: instalment.no,
+        amountPaise: input.amountPaise,
+        method: input.method ?? 'SIMULATED',
+        reference: input.reference,
+        paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
+        recordedBy: actor.id,
+        note: input.note,
+      });
 
-    const totalPaid = schedule.instalments.reduce((sum, inst) => sum + (inst.paidPaise ?? 0), 0);
-    loan.outstandingBalancePaise = Math.max(0, (loan.totalPayablePaise ?? 0) - totalPaid);
-    await loan.save();
+      const totalPaid = claimed.instalments.reduce((sum, inst) => sum + Number(inst.paidPaise ?? 0), 0);
+      const outstandingBalancePaise = Math.max(0, Number(loan.totalPayablePaise ?? 0) - totalPaid);
+      const updatedLoan = await LoanApplicationModel.findOneAndUpdate(
+        { _id: loan._id, status: 'APPROVED' },
+        { $set: { outstandingBalancePaise } },
+        { new: true },
+      );
+      if (!updatedLoan) throw new AppError(409, 'PAYMENT_CONFLICT', 'Loan status changed while recording the payment. Please retry.');
+      loan.outstandingBalancePaise = outstandingBalancePaise;
+    } catch (error) {
+      if (payment) await PaymentModel.deleteOne({ _id: payment._id });
+      await RepaymentScheduleModel.updateOne(
+        { _id: schedule._id, 'instalments.no': instalment.no },
+        {
+          $set: {
+            'instalments.$.paidPaise': currentPaid,
+            'instalments.$.status': instalment.status,
+            ...(instalment.paidAt ? { 'instalments.$.paidAt': instalment.paidAt } : {}),
+          },
+          ...(instalment.paidAt ? {} : { $unset: { 'instalments.$.paidAt': '' } }),
+        },
+      );
+      throw error;
+    }
 
     await auditService.log({
       req,
@@ -387,6 +505,10 @@ export const financeService = {
       message: `₹${(input.amountPaise / 100).toLocaleString('en-IN')} recorded for ${loan.code}. Outstanding ₹${(loan.outstandingBalancePaise / 100).toLocaleString('en-IN')}.`,
       link: `/financing/${String(loan._id)}`,
     });
+    const payload = { loanId: String(loan._id), status: loan.status };
+    emitToUser(String(loan.farmer), 'finance:updated', payload);
+    emitToRole('FINANCE', 'finance:updated', payload);
+    emitToRole('SUPER_ADMIN', 'finance:updated', payload);
     return { payment: payment.toJSON(), outstandingBalancePaise: loan.outstandingBalancePaise };
   },
 

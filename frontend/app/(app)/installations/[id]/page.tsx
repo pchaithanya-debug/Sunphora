@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Play, Plus, RefreshCw, ShieldCheck, Wrench } from "lucide-react";
 import { toast } from "sonner";
@@ -30,7 +30,6 @@ import { Modal } from "@/components/ui/modal";
 import { Progress, Skeleton, Switch } from "@/components/ui/misc";
 import { Tabs } from "@/components/ui/tabs";
 import { AreaTrend } from "@/components/charts";
-import { InstallationMap } from "@/components/installation-map";
 import { AlertSeverityBadge, AlertStatusBadge, MaintenanceStatusBadge, OperationalBadge, PriorityBadge } from "@/components/status-badge";
 
 const TABS = [
@@ -57,6 +56,7 @@ export default function InstallationDetailPage() {
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const router = useRouter();
   const [tab, setTab] = useState("overview");
 
   const detail = useQuery({
@@ -68,6 +68,41 @@ export default function InstallationDetailPage() {
   const installation = detail.data?.installation;
   const isManager = user && ["SUPER_ADMIN", "OWNER"].includes(user.role);
   const canRaise = user && ["SUPER_ADMIN", "OWNER", "FARMER"].includes(user.role);
+
+  const deactivate = useMutation({
+    mutationFn: () => api.post(`/installations/${id}/deactivate`),
+    onSuccess: () => {
+      toast.success("Installation deactivated");
+      queryClient.invalidateQueries({ queryKey: qk.installation(id) });
+      queryClient.invalidateQueries({ queryKey: qk.installations() });
+      queryClient.invalidateQueries({ queryKey: qk.dashboard });
+      queryClient.invalidateQueries({ queryKey: qk.alertsAll });
+      queryClient.invalidateQueries({ queryKey: qk.maintenanceAll });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const activate = useMutation({
+    mutationFn: () => api.post(`/installations/${id}/activate`),
+    onSuccess: () => {
+      toast.success("Installation activated");
+      queryClient.invalidateQueries({ queryKey: qk.installation(id) });
+      queryClient.invalidateQueries({ queryKey: qk.installations() });
+      queryClient.invalidateQueries({ queryKey: qk.dashboard });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const removeInstallation = useMutation({
+    mutationFn: () => api.del(`/installations/${id}/permanent`),
+    onSuccess: () => {
+      toast.success("Installation deleted");
+      queryClient.invalidateQueries({ queryKey: qk.installations() });
+      queryClient.invalidateQueries({ queryKey: qk.dashboard });
+      router.push("/installations");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
 
   const latest = useMemo(() => {
     const map: Partial<Record<SensorType, { value: number; unit: string; recordedAt: string }>> = {};
@@ -266,6 +301,38 @@ export default function InstallationDetailPage() {
                 Simulate tick
               </Button>
             ) : null}
+            {isManager ? (
+              installation.active ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    if (window.confirm(`Deactivate ${installation.name}? It will be marked inactive and stop monitoring.`)) deactivate.mutate();
+                  }}
+                  isLoading={deactivate.isPending}
+                >
+                  Deactivate
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  onClick={() => activate.mutate()}
+                  isLoading={activate.isPending}
+                >
+                  Activate
+                </Button>
+              )
+            ) : null}
+            {isManager ? (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  if (window.confirm(`Permanently delete ${installation.name}? This removes the installation and its related alerts, readings, maintenance, and schedules. Installations with financing records cannot be deleted.`)) removeInstallation.mutate();
+                }}
+                isLoading={removeInstallation.isPending}
+              >
+                Delete
+              </Button>
+            ) : null}
             {canRaise ? (
               <Button onClick={() => setRaiseOpen(true)} leftIcon={<Plus className="h-4 w-4" />}>
                 Raise maintenance
@@ -398,23 +465,6 @@ export default function InstallationDetailPage() {
                   value={`${decimal(installation.location.latitude, 4)}, ${decimal(installation.location.longitude, 4)}`}
                 />
               </dl>
-              <div className="mt-3">
-                <InstallationMap
-                  points={[
-                    {
-                      id: installation.id,
-                      name: installation.name,
-                      latitude: installation.location.latitude,
-                      longitude: installation.location.longitude,
-                      status: installation.operationalStatus,
-                      type: installation.type,
-                      district: installation.location.district,
-                    },
-                  ]}
-                  height={160}
-                  selectedId={installation.id}
-                />
-              </div>
             </SectionCard>
           </div>
 

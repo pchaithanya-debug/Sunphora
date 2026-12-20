@@ -23,6 +23,7 @@ financeRouter.patch(
   validate({ body: updatePlanSchema }),
   financeController.updatePlan,
 );
+financeRouter.delete('/plans/:id', authorize('SUPER_ADMIN', 'FINANCE'), financeController.deletePlan);
 
 financeRouter.get('/loans', validate({ query: listLoansQuery }), financeController.listLoans);
 financeRouter.post('/loans', authorize('FARMER'), validate({ body: applyLoanSchema }), financeController.apply);

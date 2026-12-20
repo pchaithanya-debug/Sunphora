@@ -12,6 +12,7 @@ let owner: TestUser;
 let farmer: TestUser;
 let otherFarmer: TestUser;
 let finance: TestUser;
+let technician: TestUser;
 let planId: string;
 
 beforeAll(async () => {
@@ -20,6 +21,7 @@ beforeAll(async () => {
   farmer = await createUserWithSession('FARMER');
   otherFarmer = await createUserWithSession('FARMER');
   finance = await createUserWithSession('FINANCE');
+  technician = await createUserWithSession('TECHNICIAN');
 
   const plan = await FinancingPlanModel.create({
     name: 'Test Cold Chain Loan',
@@ -99,6 +101,26 @@ describe('financing', () => {
     expect(subsidy?.amountPaise).toBe(2_000_000);
   });
 
+  it('returns serialisable ids for plans and loan detail records', async () => {
+    const plans = await request(app).get('/api/v1/financing/plans').set('Cookie', farmer.cookie);
+    expect(plans.status).toBe(200);
+    expect(plans.body.data.some((plan: { id?: string; name: string }) => plan.id === planId && plan.name === 'Test Cold Chain Loan')).toBe(true);
+
+    const installation = await createInstallation(owner.cookie, { farmer: farmer.id });
+    const loanId = (await applyFor(installation.id)).body.data.id;
+    const review = await request(app)
+      .post(`/api/v1/financing/loans/${loanId}/review`)
+      .set('Cookie', finance.cookie)
+      .send({ action: 'APPROVE', approvedAmountPaise: 8_000_000, notes: 'Verified' });
+    expect(review.status).toBe(200);
+
+    const detail = await request(app).get(`/api/v1/financing/loans/${loanId}`).set('Cookie', farmer.cookie);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.loan.id).toBe(loanId);
+    expect(detail.body.data.schedule.id).toBeTruthy();
+    expect(detail.body.data.subsidy.id).toBeTruthy();
+  });
+
   it('rejects applications with insufficient down payment', async () => {
     const installation = await createInstallation(owner.cookie, { farmer: farmer.id });
     const response = await applyFor(installation.id, { downPaymentPaise: 0 });
@@ -141,5 +163,70 @@ describe('financing', () => {
       .set('Cookie', farmer.cookie)
       .send({ action: 'APPROVE' });
     expect(response.status).toBe(403);
+  });
+
+  it('scopes loan lists and details by role and ownership', async () => {
+    const installation = await createInstallation(owner.cookie, { farmer: farmer.id });
+    const application = await applyFor(installation.id);
+    const loanId = application.body.data.id;
+
+    const ownerList = await request(app).get('/api/v1/financing/loans').set('Cookie', owner.cookie);
+    expect(ownerList.status).toBe(200);
+    expect(ownerList.body.data.some((loan: { id: string }) => loan.id === loanId)).toBe(true);
+
+    const farmerList = await request(app).get('/api/v1/financing/loans').set('Cookie', farmer.cookie);
+    expect(farmerList.body.data.some((loan: { id: string }) => loan.id === loanId)).toBe(true);
+
+    const outsiderList = await request(app).get('/api/v1/financing/loans').set('Cookie', otherFarmer.cookie);
+    expect(outsiderList.body.data.some((loan: { id: string }) => loan.id === loanId)).toBe(false);
+
+    const technicianList = await request(app).get('/api/v1/financing/loans').set('Cookie', technician.cookie);
+    expect(technicianList.body.data).toHaveLength(0);
+
+    const outsiderDetail = await request(app).get(`/api/v1/financing/loans/${loanId}`).set('Cookie', otherFarmer.cookie);
+    expect(outsiderDetail.status).toBe(403);
+
+    const financeList = await request(app)
+      .get('/api/v1/financing/loans')
+      .query({ farmer: farmer.id })
+      .set('Cookie', finance.cookie);
+    expect(financeList.body.data.some((loan: { id: string }) => loan.id === loanId)).toBe(true);
+  });
+
+  it('blocks financing for inactive installations and blocks deletion when loan records exist', async () => {
+    const installation = await createInstallation(owner.cookie, { farmer: farmer.id });
+    const application = await applyFor(installation.id);
+    expect(application.status).toBe(201);
+
+    const deactivated = await request(app).post(`/api/v1/installations/${installation.id}/deactivate`).set('Cookie', owner.cookie);
+    expect(deactivated.status).toBe(200);
+
+    const blocked = await applyFor(installation.id);
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.error.code).toBe('INSTALLATION_INACTIVE');
+
+    const cannotDelete = await request(app).delete(`/api/v1/installations/${installation.id}/permanent`).set('Cookie', owner.cookie);
+    expect(cannotDelete.status).toBe(409);
+    expect(cannotDelete.body.error.code).toBe('INSTALLATION_HAS_LOANS');
+  });
+
+  it('prevents duplicate final decisions', async () => {
+    const installation = await createInstallation(owner.cookie, { farmer: farmer.id });
+    const application = await applyFor(installation.id);
+    const loanId = application.body.data.id;
+
+    const first = await request(app)
+      .post(`/api/v1/financing/loans/${loanId}/review`)
+      .set('Cookie', finance.cookie)
+      .send({ action: 'APPROVE' });
+    expect(first.status).toBe(200);
+
+    const duplicate = await request(app)
+      .post(`/api/v1/financing/loans/${loanId}/review`)
+      .set('Cookie', finance.cookie)
+      .send({ action: 'APPROVE' });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error.code).toBe('ALREADY_REVIEWED');
+    expect(await RepaymentScheduleModel.countDocuments({ loan: loanId })).toBe(1);
   });
 });

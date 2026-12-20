@@ -62,6 +62,17 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: qk.schedules() });
     };
 
+    const onFinance = (payload?: { loanId?: string }) => {
+      queryClient.invalidateQueries({ queryKey: qk.loansAll });
+      queryClient.invalidateQueries({ queryKey: qk.plans });
+      queryClient.invalidateQueries({ queryKey: ["payments"] });
+      queryClient.invalidateQueries({ queryKey: qk.subsidies });
+      queryClient.invalidateQueries({ queryKey: qk.dashboard });
+      queryClient.invalidateQueries({ queryKey: qk.notificationsAll });
+      queryClient.invalidateQueries({ queryKey: qk.unread });
+      if (payload?.loanId) queryClient.invalidateQueries({ queryKey: qk.loan(payload.loanId) });
+    };
+
     socket.on("notification:new", onNotification);
     socket.on("readings:new", onReadings);
     socket.on("installation:status", onStatus);
@@ -72,6 +83,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     socket.on("maintenance:new", onMaintenance);
     socket.on("maintenance:updated", onMaintenance);
     socket.on("maintenance:assigned", onMaintenance);
+    socket.on("finance:updated", onFinance);
 
     return () => {
       socket.off("notification:new", onNotification);
@@ -84,6 +96,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       socket.off("maintenance:new", onMaintenance);
       socket.off("maintenance:updated", onMaintenance);
       socket.off("maintenance:assigned", onMaintenance);
+      socket.off("finance:updated", onFinance);
     };
   }, [socket, user, queryClient]);
 

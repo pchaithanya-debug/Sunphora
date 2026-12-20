@@ -2,11 +2,15 @@ import type { Request } from 'express';
 import { Types } from 'mongoose';
 import { InstallationModel, type Installation, type InstallationDoc } from '../models/Installation';
 import { SensorModel } from '../models/Sensor';
+import { SensorReadingModel } from '../models/SensorReading';
 import { AlertModel } from '../models/Alert';
 import { EquipmentHealthModel } from '../models/EquipmentHealth';
 import { MaintenanceRequestModel } from '../models/MaintenanceRequest';
+import { MaintenanceRecordModel } from '../models/MaintenanceRecord';
+import { TechnicianAssignmentModel } from '../models/TechnicianAssignment';
 import { ServiceScheduleModel } from '../models/ServiceSchedule';
 import { SimulationScenarioModel } from '../models/SimulationScenario';
+import { LoanApplicationModel } from '../models/LoanApplication';
 import { UserModel } from '../models/User';
 import { AppError, forbidden, notFound } from '../utils/AppError';
 import type { UserRole } from '../constants';
@@ -79,8 +83,12 @@ export const installationService = {
     if (query.status) filter.operationalStatus = query.status;
     if (query.district) filter['location.district'] = { $regex: String(query.district), $options: 'i' };
     if (query.state) filter['location.state'] = { $regex: String(query.state), $options: 'i' };
-    if (query.owner) filter.owner = new Types.ObjectId(String(query.owner));
-    if (query.farmer) filter.farmer = new Types.ObjectId(String(query.farmer));
+    if (READ_ALL_ROLES.includes(actor.role)) {
+      if (query.owner) filter.owner = new Types.ObjectId(String(query.owner));
+      if (query.farmer) filter.farmer = new Types.ObjectId(String(query.farmer));
+    } else if (actor.role === 'OWNER' && query.farmer) {
+      filter.farmer = new Types.ObjectId(String(query.farmer));
+    }
     if (query.active !== undefined) filter.active = query.active === 'true';
     if (query.search) {
       const term = String(query.search).trim();
@@ -122,7 +130,7 @@ export const installationService = {
       sensors: sensors.map((s) => s.toJSON()),
       health,
       openAlerts,
-      schedules,
+      schedules: schedules.map((schedule) => ({ ...schedule, id: String(schedule._id) })),
       latestReadings,
     };
   },
@@ -347,10 +355,25 @@ export const installationService = {
   async deactivate(actor: Actor, id: string, req?: Request) {
     const installation = await this.assertRead(actor, id);
     await this.assertManage(actor, installation);
+    if (!installation.active) return installation;
     installation.active = false;
     installation.operationalStatus = 'INACTIVE';
     await installation.save();
-    await SensorModel.updateMany({ installation: id }, { $set: { status: 'OFFLINE' } });
+    const now = new Date();
+    await Promise.all([
+      SensorModel.updateMany({ installation: id }, { $set: { status: 'OFFLINE' } }),
+      AlertModel.updateMany(
+        { installation: id, status: { $in: ['OPEN', 'ACKNOWLEDGED'] } },
+        { $set: { status: 'RESOLVED', resolvedAt: now, resolvedBy: new Types.ObjectId(actor.id) } },
+      ),
+      MaintenanceRequestModel.updateMany(
+        { installation: id, status: { $in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] } },
+        {
+          $set: { status: 'CANCELLED', cancelReason: 'Installation deactivated', cancelledBy: new Types.ObjectId(actor.id) },
+          $push: { timeline: { status: 'CANCELLED', at: now, by: new Types.ObjectId(actor.id), note: 'Installation deactivated' } },
+        },
+      ),
+    ]);
     await auditService.log({
       req,
       action: 'INSTALLATION_DEACTIVATED',
@@ -359,6 +382,54 @@ export const installationService = {
       changes: { active: false },
     });
     return installation;
+  },
+
+  async activate(actor: Actor, id: string, req?: Request) {
+    const installation = await this.assertRead(actor, id);
+    await this.assertManage(actor, installation);
+    if (installation.active) return installation;
+    installation.active = true;
+    installation.operationalStatus = 'OPERATIONAL';
+    await installation.save();
+    await SensorModel.updateMany({ installation: id, status: 'OFFLINE' }, { $set: { status: 'ONLINE' } });
+    await auditService.log({
+      req,
+      action: 'INSTALLATION_ACTIVATED',
+      entityType: 'Installation',
+      entityId: id,
+      changes: { active: true },
+    });
+    return installation;
+  },
+
+  async remove(actor: Actor, id: string, req?: Request) {
+    const installation = await this.assertRead(actor, id);
+    await this.assertManage(actor, installation);
+    const loan = await LoanApplicationModel.exists({ installation: id });
+    if (loan) {
+      throw new AppError(409, 'INSTALLATION_HAS_LOANS', 'This installation has financing records. Deactivate it instead of deleting it.');
+    }
+    const requestIds = await MaintenanceRequestModel.find({ installation: id }).distinct('_id');
+    await Promise.all([
+      SensorReadingModel.deleteMany({ installation: id }),
+      AlertModel.deleteMany({ installation: id }),
+      EquipmentHealthModel.deleteMany({ installation: id }),
+      ServiceScheduleModel.deleteMany({ installation: id }),
+      SimulationScenarioModel.deleteMany({ installation: id }),
+      TechnicianAssignmentModel.deleteMany({ request: { $in: requestIds } }),
+      MaintenanceRecordModel.deleteMany({ request: { $in: requestIds } }),
+      MaintenanceRequestModel.deleteMany({ installation: id }),
+      SensorModel.deleteMany({ installation: id }),
+    ]);
+    await installation.deleteOne();
+    await auditService.log({
+      req,
+      action: 'INSTALLATION_DELETED',
+      entityType: 'Installation',
+      entityId: id,
+      changes: { code: installation.code, name: installation.name },
+    });
+    return { id, deleted: true };
   },
 
   async assignUsers(actor: Actor, id: string, input: { owner?: string; farmer?: string }, req?: Request) {
@@ -391,25 +462,4 @@ export const installationService = {
     return installation;
   },
 
-  async geo(actor: Actor, query: Record<string, unknown>) {
-    const scope = await this.scopeFilter(actor);
-    const filter: Record<string, unknown> = { ...scope, active: true };
-    if (query.type) filter.type = query.type;
-    if (query.status) filter.operationalStatus = query.status;
-    if (query.district) filter['location.district'] = { $regex: String(query.district), $options: 'i' };
-    const items = await InstallationModel.find(filter)
-      .select('code name type operationalStatus location capacityKwp lastHealthScore')
-      .limit(1000)
-      .lean();
-    return items.map((i) => ({
-      id: String(i._id),
-      code: i.code,
-      name: i.name,
-      type: i.type,
-      status: i.operationalStatus,
-      location: i.location,
-      capacityKwp: i.capacityKwp,
-      healthScore: i.lastHealthScore,
-    }));
-  },
 };

@@ -7,6 +7,11 @@ export const listUsersQuery = paginationQuery.extend({
   active: z.enum(['true', 'false']).optional(),
 });
 
+export const userOptionsQuery = z.object({
+  roles: z.string().trim().max(120).optional(),
+  search: z.string().trim().max(120).optional(),
+});
+
 export const createUserSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().toLowerCase().email(),

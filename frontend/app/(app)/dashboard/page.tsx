@@ -31,7 +31,6 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AreaTrend, DonutChart } from "@/components/charts";
-import { InstallationMap, type MapPoint } from "@/components/installation-map";
 import { AlertSeverityBadge, MaintenanceStatusBadge, OperationalBadge, PriorityBadge } from "@/components/status-badge";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -68,20 +67,6 @@ export default function DashboardPage() {
         .filter(([, value]) => value > 0)
         .map(([key, value]) => ({ name: titleCase(key), value, color: STATUS_COLORS[key] ?? "#94a3b8" })),
     [data?.byStatus],
-  );
-
-  const mapPoints = useMemo<MapPoint[]>(
-    () =>
-      (data?.installations ?? []).map((item) => ({
-        id: item.id,
-        name: item.name,
-        latitude: item.location.latitude,
-        longitude: item.location.longitude,
-        status: item.status,
-        type: item.type,
-        district: item.location.district,
-      })),
-    [data?.installations],
   );
 
   const greeting = useMemo(() => {
@@ -417,22 +402,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <SectionCard
-          className="xl:col-span-2"
-          title="Installation map"
-          description="Geographic distribution of your fleet"
-        >
-          {mapPoints.length > 0 ? (
-            <InstallationMap points={mapPoints} height={340} />
-          ) : (
-            <div className="flex h-[340px] items-center justify-center text-sm text-slate-400">
-              No locations to display.
-            </div>
-          )}
-        </SectionCard>
-
-        <div className="space-y-4">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 xl:items-start">
           {finance ? (
             <SectionCard title="Finance snapshot" description="Portfolio lending position">
               <div className="grid grid-cols-2 gap-3">
@@ -501,8 +471,7 @@ export default function DashboardPage() {
                 <ArrowUpRight className="mb-1 h-4 w-4 text-brand-600" /> Reports
               </Link>
             </div>
-          </SectionCard>
-        </div>
+        </SectionCard>
       </div>
     </div>
   );

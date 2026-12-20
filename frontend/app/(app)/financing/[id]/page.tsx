@@ -78,7 +78,10 @@ export default function LoanDetailPage() {
     queryClient.invalidateQueries({ queryKey: qk.loan(id) });
     queryClient.invalidateQueries({ queryKey: qk.loansAll });
     queryClient.invalidateQueries({ queryKey: ["payments"] });
+    queryClient.invalidateQueries({ queryKey: qk.subsidies });
     queryClient.invalidateQueries({ queryKey: qk.dashboard });
+    queryClient.invalidateQueries({ queryKey: qk.notificationsAll });
+    queryClient.invalidateQueries({ queryKey: qk.unread });
   };
 
   const [reviewNote, setReviewNote] = useState("");

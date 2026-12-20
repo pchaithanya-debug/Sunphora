@@ -127,9 +127,6 @@ export const openApiDocument = {
       get: { tags: ['Installations'], summary: 'List installations scoped to the caller', responses: { 200: { description: 'Paginated installations' } } },
       post: { tags: ['Installations'], summary: 'Register an installation (admin, owner)', responses: { 201: { description: 'Created' } } },
     },
-    '/api/v1/installations/geo': {
-      get: { tags: ['Installations'], summary: 'Map marker data', responses: { 200: { description: 'Geo points' } } },
-    },
     '/api/v1/installations/{id}': {
       get: { tags: ['Installations'], summary: 'Installation details, sensors, health and schedules', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Details' } } },
       patch: { tags: ['Installations'], summary: 'Update installation (admin, owner)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Updated' } } },

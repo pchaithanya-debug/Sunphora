@@ -90,11 +90,13 @@ Login request:
 | Method | Path | Roles | Description |
 | --- | --- | --- | --- |
 | GET | `/installations` | Any | Scoped list with filters |
-| GET | `/installations/geo` | Any | Map points |
 | POST | `/installations` | Admin, Owner | Register installation |
 | GET | `/installations/:id` | Any with access | Detail, sensors, health, alerts, schedules |
 | PATCH | `/installations/:id` | Admin, Owner | Update |
-| DELETE | `/installations/:id` | Admin, Owner | Deactivate |
+| POST | `/installations/:id/deactivate` | Admin, Owner | Deactivate (cancels open maintenance, resolves open alerts, marks sensors offline) |
+| POST | `/installations/:id/activate` | Admin, Owner | Reactivate installation |
+| DELETE | `/installations/:id/permanent` | Admin, Owner | Permanently delete installation and related operational records (blocked if financing records exist) |
+| DELETE | `/installations/:id` | Admin, Owner | Deactivate (compatibility alias) |
 | POST | `/installations/:id/assign-users` | Admin, Owner | Assign owner or farmer |
 | GET | `/installations/:id/sensors` | Any with access | Sensors and latest values |
 | GET | `/installations/:id/readings` | Any with access | History (`sensorType`, `from`, `to`, `limit`, `bucket=raw|hour|day`) |

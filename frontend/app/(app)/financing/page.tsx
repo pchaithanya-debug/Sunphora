@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
 import Link from "next/link";
@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, isApiError } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/lib/auth";
 import { formatDate, inr, titleCase, toPaise } from "@/lib/format";
@@ -25,7 +25,6 @@ import type {
   FinancingPlan,
   Installation,
   LoanApplication,
-  LoanDetail,
   LoanStatus,
   Payment,
   PaymentFrequency,
@@ -70,6 +69,15 @@ export default function FinancingPage() {
   const role = user?.role ?? null;
   const canApply = role === "FARMER";
   const canReview = role ? FINANCE_ROLES.includes(role) : false;
+
+  const deletePlan = useMutation({
+    mutationFn: (id: string) => api.del(`/financing/plans/${id}`),
+    onSuccess: () => {
+      toast.success("Plan removed");
+      queryClient.invalidateQueries({ queryKey: qk.plans });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
   const canViewPayments = Boolean(role && role !== "TECHNICIAN");
   const canViewSubsidies = Boolean(role && ["SUPER_ADMIN", "FINANCE", "FARMER"].includes(role));
 
@@ -90,7 +98,7 @@ export default function FinancingPage() {
 
   const summary = useQuery({
     queryKey: qk.dashboard,
-    queryFn: () => api.get<DashboardData>("/dashboard"),
+    queryFn: () => api.get<DashboardData>("/analytics/dashboard"),
     enabled: Boolean(role && role !== "TECHNICIAN"),
   });
 
@@ -143,7 +151,7 @@ export default function FinancingPage() {
 
   const applyLoan = useMutation({
     mutationFn: () =>
-      api.post<LoanDetail>("/financing/loans", {
+      api.post<LoanApplication>("/financing/loans", {
         installationId: applyInstallationId,
         planId: applyPlanId,
         equipmentCostPaise: toPaise(equipmentCost),
@@ -152,14 +160,25 @@ export default function FinancingPage() {
         purpose: purpose.trim() || undefined,
       }),
     onSuccess: (result) => {
-      toast.success(`Application ${result.loan.code} submitted`);
+      toast.success(`Application ${result.code} submitted`);
       setApplyOpen(false);
       resetApply();
       queryClient.invalidateQueries({ queryKey: qk.loansAll });
       queryClient.invalidateQueries({ queryKey: qk.dashboard });
+      queryClient.invalidateQueries({ queryKey: qk.notificationsAll });
+      queryClient.invalidateQueries({ queryKey: qk.unread });
       setPage(1);
     },
-    onError: (error: Error) => setApplyError(error.message),
+    onError: (error: Error) => {
+      const detail =
+        isApiError(error) && Array.isArray(error.details)
+          ? (error.details as Array<{ path?: string; message?: string }>)
+              .map((item) => (item.path ? `${item.path}: ${item.message}` : item.message))
+              .filter(Boolean)
+              .join("; ")
+          : null;
+      setApplyError(detail || error.message);
+    },
   });
 
   const [planOpen, setPlanOpen] = useState(false);
@@ -213,10 +232,28 @@ export default function FinancingPage() {
 
   const hasFilters = Boolean(search || status);
   const applyPlan = (plans.data ?? []).find((plan) => plan.id === applyPlanId) ?? null;
-  const applyValid =
-    Boolean(applyPlanId && applyInstallationId) &&
-    toPaise(equipmentCost) > 0 &&
-    toPaise(requestedAmount) > 0;
+  const equipmentCostPaise = toPaise(equipmentCost);
+  const requestedAmountPaise = toPaise(requestedAmount);
+  const downPaymentPaise = toPaise(downPayment);
+  const minDownPaymentPaise = applyPlan ? Math.ceil((equipmentCostPaise * applyPlan.minDownPaymentPercent) / 100) : 0;
+  const applyValidationError = !applyPlanId
+    ? "Select a financing plan."
+    : !applyInstallationId
+      ? "Select an installation."
+      : equipmentCostPaise < 100
+        ? "Enter a valid equipment cost."
+        : requestedAmountPaise < 100
+          ? "Enter a valid requested amount."
+          : applyPlan && requestedAmountPaise < applyPlan.minAmountPaise
+            ? `Requested amount must be at least ${inr(applyPlan.minAmountPaise)}.`
+            : applyPlan && requestedAmountPaise > applyPlan.maxAmountPaise
+              ? `Requested amount cannot exceed ${inr(applyPlan.maxAmountPaise)} for this plan.`
+              : requestedAmountPaise > equipmentCostPaise
+                ? "Requested amount cannot exceed equipment cost."
+                : downPaymentPaise < minDownPaymentPaise
+                  ? `Down payment must be at least ${inr(minDownPaymentPaise)} (${applyPlan?.minDownPaymentPercent ?? 0}% of equipment cost).`
+                  : null;
+  const applyValid = !applyValidationError;
 
   return (
     <div className="space-y-5">
@@ -240,34 +277,34 @@ export default function FinancingPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard
           label="Approved financing"
-          value={summary.isPending ? "—" : inr(finance?.approvedTotalPaise)}
+          value={summary.isPending ? "â€”" : inr(finance?.approvedTotalPaise)}
           hint={finance ? `${finance.loans.approved} approved loans` : "No financing data"}
           icon={<Landmark className="h-4 w-4" />}
         />
         <StatCard
           label="Outstanding"
-          value={summary.isPending ? "—" : inr(finance?.outstandingPaise)}
+          value={summary.isPending ? "â€”" : inr(finance?.outstandingPaise)}
           hint={finance ? `${finance.loans.total} total applications` : undefined}
           accent="sky"
           icon={<Wallet className="h-4 w-4" />}
         />
         <StatCard
           label="Collected this month"
-          value={summary.isPending ? "—" : inr(finance?.collectionsThisMonthPaise)}
+          value={summary.isPending ? "â€”" : inr(finance?.collectionsThisMonthPaise)}
           hint={finance ? `${finance.paymentsThisMonth} payments` : undefined}
           accent="brand"
           icon={<Banknote className="h-4 w-4" />}
         />
         <StatCard
           label="Overdue instalments"
-          value={summary.isPending ? "—" : finance?.overdueInstalments ?? 0}
+          value={summary.isPending ? "â€”" : finance?.overdueInstalments ?? 0}
           hint={finance ? inr(finance.overduePaise) + " overdue" : undefined}
           accent="rose"
           icon={<CircleDollarSign className="h-4 w-4" />}
         />
         <StatCard
           label="Subsidies applied"
-          value={summary.isPending ? "—" : inr(finance?.subsidyPaise)}
+          value={summary.isPending ? "â€”" : inr(finance?.subsidyPaise)}
           hint={finance ? `${finance.subsidyCount} subsidies` : undefined}
           accent="amber"
           icon={<CircleDollarSign className="h-4 w-4" />}
@@ -384,13 +421,13 @@ export default function FinancingPage() {
                             </span>
                           </Link>
                         </td>
-                        <td className="px-3 py-2.5 text-xs text-slate-600">{refName(loan.farmer) ?? "—"}</td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600">{refName(loan.farmer) ?? "â€”"}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">
-                          {refName(loan.installation) ?? "—"}
+                          {refName(loan.installation) ?? "â€”"}
                         </td>
                         <td className="px-3 py-2.5 text-xs font-medium text-ink-800">{inr(loan.requestedAmountPaise)}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">
-                          {loan.approvedAmountPaise ? inr(loan.approvedAmountPaise) : "—"}
+                          {loan.approvedAmountPaise ? inr(loan.approvedAmountPaise) : "â€”"}
                         </td>
                         <td className="px-3 py-2.5">
                           <LoanStatusBadge status={loan.status} />
@@ -449,9 +486,22 @@ export default function FinancingPage() {
                       <h3 className="text-sm font-semibold text-ink-900">{plan.name}</h3>
                       <p className="mt-1 text-[11px] text-slate-500">{plan.description || "Solar equipment financing"}</p>
                     </div>
-                    <Badge tone={plan.active ? "success" : "neutral"} dot>
-                      {plan.active ? "Active" : "Inactive"}
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={plan.active ? "success" : "neutral"} dot>
+                        {plan.active ? "Active" : "Inactive"}
+                      </Badge>
+                      {canReview ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Delete ${plan.name}? Plans with existing applications will be deactivated instead.`)) deletePlan.mutate(plan.id);
+                          }}
+                          className="text-[11px] font-medium text-rose-600 hover:text-rose-700"
+                        >
+                          Delete
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
                     <div>
@@ -473,7 +523,7 @@ export default function FinancingPage() {
                     <div className="col-span-2">
                       <dt className="text-slate-500">Amount range</dt>
                       <dd className="mt-0.5 font-semibold text-ink-900">
-                        {inr(plan.minAmountPaise)} – {inr(plan.maxAmountPaise)}
+                        {inr(plan.minAmountPaise)} â€“ {inr(plan.maxAmountPaise)}
                       </dd>
                     </div>
                     <div>
@@ -543,13 +593,13 @@ export default function FinancingPage() {
                           )}
                         </td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">
-                          {payment.instalmentNo ? `#${payment.instalmentNo}` : "—"}
+                          {payment.instalmentNo ? `#${payment.instalmentNo}` : "â€”"}
                         </td>
                         <td className="px-3 py-2.5 text-xs font-semibold text-ink-900">{inr(payment.amountPaise)}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">{PAYMENT_METHOD_LABELS[payment.method]}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">{formatDate(payment.paidAt)}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-500">
-                          {payment.recordedBy ? refName(payment.recordedBy) ?? "—" : "—"}
+                          {payment.recordedBy ? refName(payment.recordedBy) ?? "â€”" : "â€”"}
                         </td>
                       </tr>
                     );
@@ -604,14 +654,14 @@ export default function FinancingPage() {
                             <span className="text-slate-600">{loanRef?.code ?? "Loan"}</span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-xs text-slate-600">{refName(subsidy.farmer) ?? "—"}</td>
+                        <td className="px-3 py-2.5 text-xs text-slate-600">{refName(subsidy.farmer) ?? "â€”"}</td>
                         <td className="px-3 py-2.5 text-xs text-slate-600">{subsidy.percent}%</td>
                         <td className="px-3 py-2.5 text-xs font-semibold text-ink-900">{inr(subsidy.amountPaise)}</td>
                         <td className="px-3 py-2.5">
                           <SubsidyBadge status={subsidy.status} />
                         </td>
                         <td className="px-3 py-2.5 text-xs text-slate-500">
-                          {subsidy.approvedAt ? formatDate(subsidy.approvedAt) : "—"}
+                          {subsidy.approvedAt ? formatDate(subsidy.approvedAt) : "â€”"}
                         </td>
                       </tr>
                     );
@@ -648,7 +698,7 @@ export default function FinancingPage() {
                 .filter((plan) => plan.active)
                 .map((plan) => (
                   <option key={plan.id} value={plan.id}>
-                    {plan.name} · {plan.annualInterestRate}% · {plan.tenureMonths} mo · {plan.subsidyPercent}% subsidy
+                    {plan.name} Â· {plan.annualInterestRate}% Â· {plan.tenureMonths} mo Â· {plan.subsidyPercent}% subsidy
                   </option>
                 ))}
             </Select>
@@ -662,33 +712,33 @@ export default function FinancingPage() {
               <option value="">Select an installation</option>
               {(installations.data?.data ?? []).map((installation) => (
                 <option key={installation.id} value={installation.id}>
-                  {installation.name} · {installation.code}
+                  {installation.name} Â· {installation.code}
                 </option>
               ))}
             </Select>
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field
-              label="Equipment cost (₹)"
+              label="Equipment cost (â‚¹)"
               htmlFor="applyCost"
               required
-              hint={applyPlan ? `Eligible ${inr(applyPlan.minAmountPaise)} – ${inr(applyPlan.maxAmountPaise)}` : undefined}
+              hint={applyPlan ? `Plan limit ${inr(applyPlan.minAmountPaise)} - ${inr(applyPlan.maxAmountPaise)} · min down payment ${applyPlan.minDownPaymentPercent}%` : undefined}
             >
               <Input
                 id="applyCost"
                 type="number"
-                min="0"
+                min="1"
                 inputMode="numeric"
                 placeholder="e.g. 450000"
                 value={equipmentCost}
                 onChange={(event) => setEquipmentCost(event.target.value)}
               />
             </Field>
-            <Field label="Requested amount (₹)" htmlFor="applyAmount" required>
+            <Field label="Requested amount (â‚¹)" htmlFor="applyAmount" required>
               <Input
                 id="applyAmount"
                 type="number"
-                min="0"
+                min="1"
                 inputMode="numeric"
                 placeholder="e.g. 350000"
                 value={requestedAmount}
@@ -696,7 +746,7 @@ export default function FinancingPage() {
               />
             </Field>
             <Field
-              label="Down payment (₹)"
+              label="Down payment (â‚¹)"
               htmlFor="applyDown"
               hint={applyPlan ? `Minimum ${applyPlan.minDownPaymentPercent}% of equipment cost` : undefined}
             >
@@ -710,13 +760,13 @@ export default function FinancingPage() {
                 onChange={(event) => setDownPayment(event.target.value)}
               />
             </Field>
-            <Field label="Tenure" htmlFor="applyTenure">
+            <Field label="Tenure" htmlFor="applyTenure" hint="Set by the selected financing plan.">
               <Input
                 id="applyTenure"
                 readOnly
                 value={
                   applyPlan
-                    ? `${FREQUENCY_LABELS[applyPlan.frequency]} · ${applyPlan.tenureMonths} instalments`
+                    ? `${FREQUENCY_LABELS[applyPlan.frequency]} Â· ${applyPlan.tenureMonths} instalments`
                     : "Select a plan"
                 }
                 className="bg-ink-50"
@@ -731,7 +781,7 @@ export default function FinancingPage() {
               onChange={(event) => setPurpose(event.target.value)}
             />
           </Field>
-          {applyError ? <p className="text-xs font-medium text-rose-600">{applyError}</p> : null}
+          {applyError ? <p className="text-xs font-medium text-rose-600">{applyError}</p> : applyValidationError ? <p className="text-xs font-medium text-amber-700">{applyValidationError}</p> : null}
         </div>
       </Modal>
 
@@ -843,7 +893,7 @@ export default function FinancingPage() {
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Minimum amount (₹)" htmlFor="planMin">
+            <Field label="Minimum amount (â‚¹)" htmlFor="planMin">
               <Input
                 id="planMin"
                 type="number"
@@ -852,7 +902,7 @@ export default function FinancingPage() {
                 onChange={(event) => setPlanMin(event.target.value)}
               />
             </Field>
-            <Field label="Maximum amount (₹)" htmlFor="planMax" required>
+            <Field label="Maximum amount (â‚¹)" htmlFor="planMax" required>
               <Input
                 id="planMax"
                 type="number"

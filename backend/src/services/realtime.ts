@@ -26,6 +26,7 @@ export function emitToUser(userId: string, event: string, payload: unknown): voi
 export function emitToInstallation(installationId: string, event: string, payload: unknown): void {
   emitToRoom(`installation:${installationId}`, event, payload);
   emitToRoom('role:SUPER_ADMIN', event, payload);
+  emitToRoom('role:FINANCE', event, payload);
 }
 
 export function emitToRole(role: UserRole, event: string, payload: unknown): void {

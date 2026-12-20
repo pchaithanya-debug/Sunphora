@@ -14,7 +14,6 @@ import { ErrorPanel, PageLoader } from "@/components/query-state";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/field";
 import { EmptyState } from "@/components/ui/misc";
-import { InstallationMap, type MapPoint } from "@/components/installation-map";
 import { AlertSeverityBadge, OperationalBadge } from "@/components/status-badge";
 
 export default function MonitoringPage() {
@@ -42,20 +41,6 @@ export default function MonitoringPage() {
       );
     });
   }, [installations, search, type]);
-
-  const points = useMemo<MapPoint[]>(
-    () =>
-      filtered.map((item) => ({
-        id: item.id,
-        name: item.name,
-        latitude: item.location.latitude,
-        longitude: item.location.longitude,
-        status: item.status,
-        type: item.type,
-        district: item.location.district,
-      })),
-    [filtered],
-  );
 
   const kpis = dashboard.data?.kpis;
   const alerts = (dashboard.data?.recentAlerts ?? []).filter((alert) => alert.status !== "RESOLVED").slice(0, 6);
@@ -238,13 +223,6 @@ export default function MonitoringPage() {
                 </Link>
               </div>
 
-              <div className="rounded-xl border border-ink-200 bg-surface p-3 shadow-card">
-                <div className="mb-2 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-ink-900">Fleet map</h2>
-                  <span className="text-[10px] text-slate-400">{points.length} sites</span>
-                </div>
-                <InstallationMap points={points} height={220} />
-              </div>
             </div>
           </div>
         </>

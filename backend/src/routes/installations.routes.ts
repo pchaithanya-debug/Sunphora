@@ -18,7 +18,6 @@ export const installationsRouter = Router();
 installationsRouter.use(authenticate);
 
 installationsRouter.get('/', validate({ query: listInstallationsQuery }), installationsController.list);
-installationsRouter.get('/geo', installationsController.geo);
 installationsRouter.post('/', authorize('SUPER_ADMIN', 'OWNER'), validate({ body: createInstallationSchema }), installationsController.create);
 installationsRouter.get('/:id', installationsController.get);
 installationsRouter.patch(
@@ -27,6 +26,9 @@ installationsRouter.patch(
   validate({ body: updateInstallationSchema }),
   installationsController.update,
 );
+installationsRouter.post('/:id/deactivate', authorize('SUPER_ADMIN', 'OWNER'), installationsController.deactivate);
+installationsRouter.post('/:id/activate', authorize('SUPER_ADMIN', 'OWNER'), installationsController.activate);
+installationsRouter.delete('/:id/permanent', authorize('SUPER_ADMIN', 'OWNER'), installationsController.remove);
 installationsRouter.delete('/:id', authorize('SUPER_ADMIN', 'OWNER'), installationsController.deactivate);
 installationsRouter.post(
   '/:id/assign-users',

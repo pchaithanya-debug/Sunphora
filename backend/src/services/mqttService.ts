@@ -17,6 +17,7 @@ const TOPIC_SENSORS: Record<string, SensorType> = {
   temperature: 'TEMPERATURE',
   humidity: 'HUMIDITY',
   solar: 'SOLAR_POWER',
+  solarpower: 'SOLAR_POWER',
   solar_power: 'SOLAR_POWER',
   battery: 'BATTERY',
   door: 'DOOR',

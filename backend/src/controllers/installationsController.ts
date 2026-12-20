@@ -28,13 +28,18 @@ export const installationsController = {
     return ok(res, installation);
   }),
 
+  activate: asyncHandler(async (req, res) => {
+    const installation = await installationService.activate(requireUser(req), req.params.id, req);
+    return ok(res, installation);
+  }),
+
+  remove: asyncHandler(async (req, res) => {
+    return ok(res, await installationService.remove(requireUser(req), req.params.id, req));
+  }),
+
   assignUsers: asyncHandler(async (req, res) => {
     const installation = await installationService.assignUsers(requireUser(req), req.params.id, req.body, req);
     return ok(res, installation);
   }),
 
-  geo: asyncHandler(async (req, res) => {
-    const items = await installationService.geo(requireUser(req), req.query as Record<string, unknown>);
-    return ok(res, items);
-  }),
 };

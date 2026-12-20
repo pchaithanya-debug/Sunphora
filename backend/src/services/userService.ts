@@ -1,20 +1,59 @@
 import type { Request } from 'express';
+import { Types } from 'mongoose';
 import { UserModel } from '../models/User';
 import { InstallationModel } from '../models/Installation';
 import { MaintenanceRequestModel } from '../models/MaintenanceRequest';
-import { AppError, notFound } from '../utils/AppError';
+import { AppError, forbidden, notFound } from '../utils/AppError';
 import type { UserRole } from '../constants';
 import { parsePagination, parseSort } from '../utils/pagination';
 import { buildPaginationMeta } from '../utils/response';
 import { auditService } from './auditService';
-import { toSafeUser } from './authService';
+import { toSafeUser, type SafeUser } from './authService';
+import type { Actor } from './installationService';
 
 const SORTABLE = ['createdAt', 'name', 'email', 'role', 'active', 'lastLoginAt'];
 
+function toDirectoryUser(user: Parameters<typeof toSafeUser>[0], actor: Actor): SafeUser {
+  const safe = toSafeUser(user);
+  if (actor.role === 'SUPER_ADMIN' || safe.id === actor.id) return safe;
+  return { ...safe, phone: undefined, address: undefined };
+}
+
+async function visibleUserIds(actor: Actor): Promise<string[] | null> {
+  if (actor.role === 'SUPER_ADMIN' || actor.role === 'FINANCE') return null;
+  const ids = new Set<string>([actor.id]);
+  let installationFilter: Record<string, unknown>;
+  if (actor.role === 'OWNER') {
+    installationFilter = { owner: new Types.ObjectId(actor.id) };
+  } else if (actor.role === 'FARMER') {
+    installationFilter = { farmer: new Types.ObjectId(actor.id) };
+  } else {
+    const taskIds = await MaintenanceRequestModel.find({ assignedTechnician: actor.id }).distinct('installation');
+    installationFilter = { _id: { $in: taskIds } };
+  }
+  const installations = await InstallationModel.find(installationFilter).select('owner farmer').lean();
+  const installationIds: Types.ObjectId[] = [];
+  for (const installation of installations) {
+    installationIds.push(installation._id);
+    if (installation.owner) ids.add(String(installation.owner));
+    if (installation.farmer) ids.add(String(installation.farmer));
+  }
+  if (installationIds.length) {
+    const technicianIds = await MaintenanceRequestModel.find({
+      installation: { $in: installationIds },
+      assignedTechnician: { $exists: true, $ne: null },
+    }).distinct('assignedTechnician');
+    technicianIds.forEach((id) => ids.add(String(id)));
+  }
+  return [...ids];
+}
+
 export const userService = {
-  async list(query: Record<string, unknown>) {
+  async list(query: Record<string, unknown>, actor: Actor) {
     const { page, limit, skip } = parsePagination(query);
     const filter: Record<string, unknown> = {};
+    const visibleIds = await visibleUserIds(actor);
+    if (visibleIds) filter._id = { $in: visibleIds.map((id) => new Types.ObjectId(id)) };
     if (query.role) filter.role = query.role;
     if (query.active !== undefined) filter.active = query.active === 'true';
     if (query.search) {
@@ -31,27 +70,33 @@ export const userService = {
       UserModel.countDocuments(filter),
     ]);
     return {
-      items: items.map((u) => toSafeUser(u as never)),
+      items: items.map((u) => toDirectoryUser(u as never, actor)),
       meta: buildPaginationMeta(page, limit, total),
     };
   },
 
-  async options(roles: UserRole[], search?: string) {
+  async options(roles: UserRole[], search?: string, actor?: Actor) {
     const filter: Record<string, unknown> = { active: true, role: { $in: roles } };
+    if (actor) {
+      const visibleIds = await visibleUserIds(actor);
+      if (visibleIds) filter._id = { $in: visibleIds.map((id) => new Types.ObjectId(id)) };
+    }
     if (search) {
       filter.$or = [
         { name: { $regex: String(search), $options: 'i' } },
         { email: { $regex: String(search), $options: 'i' } },
       ];
     }
-    const users = await UserModel.find(filter).select('name email role active phone address').sort({ name: 1 }).limit(200).lean();
+    const users = await UserModel.find(filter).select('name email role active').sort({ name: 1 }).limit(200).lean();
     return users.map((u) => toSafeUser(u as never));
   },
 
-  async getById(id: string) {
+  async getById(id: string, actor: Actor) {
     const user = await UserModel.findById(id).lean();
     if (!user) throw notFound('User not found');
-    return toSafeUser(user as never);
+    const visibleIds = await visibleUserIds(actor);
+    if (visibleIds && !visibleIds.includes(id)) throw forbidden('You do not have access to this user');
+    return toDirectoryUser(user as never, actor);
   },
 
   async create(

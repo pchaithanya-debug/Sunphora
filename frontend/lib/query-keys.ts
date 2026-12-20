@@ -3,7 +3,6 @@ export const qk = {
   dashboard: ["dashboard"] as const,
   installations: (filters?: unknown) => ["installations", filters ?? {}] as const,
   installation: (id: string) => ["installation", id] as const,
-  geo: ["installations", "geo"] as const,
   readings: (id: string, params?: unknown) => ["readings", id, params ?? {}] as const,
   alerts: (filters?: unknown) => ["alerts", filters ?? {}] as const,
   alertsAll: ["alerts"] as const,

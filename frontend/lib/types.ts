@@ -693,28 +693,6 @@ export interface InstallationDetail {
   latestReadings: LatestReading[];
 }
 
-export interface GeoInstallation {
-  id: string;
-  code: string;
-  name: string;
-  type: InstallationType;
-  status: OperationalStatus;
-  location: Location;
-  capacityKwp?: number | null;
-  healthScore?: number | null;
-}
-
-export interface GeoPoint {
-  id: string;
-  code: string;
-  name: string;
-  type: InstallationType;
-  status: OperationalStatus;
-  location: Location;
-  capacityKwp?: number | null;
-  healthScore?: number | null;
-}
-
 export interface ReadingsPayload {
   installationId: string;
   readings: ReadingPoint[];

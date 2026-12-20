@@ -16,6 +16,10 @@ export const financeController = {
     return ok(res, await financeService.updatePlan(requireUser(req), req.params.id, req.body, req));
   }),
 
+  deletePlan: asyncHandler(async (req, res) => {
+    return ok(res, await financeService.deletePlan(requireUser(req), req.params.id, req));
+  }),
+
   apply: asyncHandler(async (req, res) => {
     return created(res, await financeService.apply(requireUser(req), req.body, req));
   }),

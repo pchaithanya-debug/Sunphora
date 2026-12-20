@@ -3,14 +3,14 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, List, Map as MapIcon, Plus, Search, X } from "lucide-react";
+import { Building2, Plus, Search, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/lib/auth";
 import { decimal, formatDate, titleCase } from "@/lib/format";
 import { healthCategoryFromScore } from "@/lib/labels";
 import { refName } from "@/lib/utils";
-import type { GeoInstallation, Installation, OperationalStatus } from "@/lib/types";
+import type { Installation, OperationalStatus } from "@/lib/types";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -19,7 +19,6 @@ import { EmptyState } from "@/components/ui/misc";
 import { Pagination } from "@/components/pagination";
 import { ErrorPanel, PageLoader } from "@/components/query-state";
 import { HealthBadge, OperationalBadge } from "@/components/status-badge";
-import { InstallationMap, type MapPoint } from "@/components/installation-map";
 
 const STATUSES: OperationalStatus[] = ["OPERATIONAL", "WARNING", "CRITICAL", "OFFLINE", "INACTIVE"];
 
@@ -29,7 +28,6 @@ export default function InstallationsPage() {
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<"list" | "map">("list");
   const deferredSearch = useDeferredValue(search);
 
   const filters = useMemo(
@@ -41,26 +39,6 @@ export default function InstallationsPage() {
     queryKey: qk.installations(filters),
     queryFn: () => api.getWithMeta<Installation[]>("/installations", filters),
   });
-
-  const geo = useQuery({
-    queryKey: [...qk.geo, type],
-    queryFn: () => api.get<GeoInstallation[]>("/installations/geo", { type: type || undefined }),
-    enabled: view === "map",
-  });
-
-  const points = useMemo<MapPoint[]>(
-    () =>
-      (geo.data ?? []).map((item) => ({
-        id: item.id,
-        name: item.name,
-        latitude: item.location.latitude,
-        longitude: item.location.longitude,
-        status: item.status,
-        type: item.type,
-        district: item.location.district,
-      })),
-    [geo.data],
-  );
 
   const canCreate = user && ["SUPER_ADMIN", "OWNER"].includes(user.role);
   const items = list.data?.data ?? [];
@@ -143,41 +121,10 @@ export default function InstallationsPage() {
               Clear
             </Button>
           ) : null}
-          <div className="flex rounded-lg border border-ink-200 bg-white p-0.5">
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium ${view === "list" ? "bg-brand-600 text-white" : "text-ink-700 hover:bg-ink-100"}`}
-            >
-              <List className="h-3.5 w-3.5" /> List
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("map")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium ${view === "map" ? "bg-brand-600 text-white" : "text-ink-700 hover:bg-ink-100"}`}
-            >
-              <MapIcon className="h-3.5 w-3.5" /> Map
-            </button>
-          </div>
         </div>
       </div>
 
-      {view === "map" ? (
-        geo.isError ? (
-          <ErrorPanel error={geo.error} onRetry={() => geo.refetch()} />
-        ) : (
-          <div className="rounded-xl border border-ink-200 bg-surface p-3 shadow-card">
-            {geo.isPending ? (
-              <div className="flex h-[460px] items-center justify-center rounded-lg bg-ink-100 text-sm text-slate-400">
-                Loading map…
-              </div>
-            ) : (
-              <InstallationMap points={points} height={460} />
-            )}
-            <p className="mt-2 text-xs text-slate-400">{points.length} installations plotted.</p>
-          </div>
-        )
-      ) : list.isPending ? (
+      {list.isPending ? (
         <PageLoader rows={3} />
       ) : list.isError ? (
         <ErrorPanel error={list.error} onRetry={() => list.refetch()} />
