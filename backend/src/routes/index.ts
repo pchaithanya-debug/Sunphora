@@ -11,6 +11,7 @@ import { adminRouter } from './admin.routes';
 import { simulationRouter } from './simulation.routes';
 import { notificationsRouter } from './notifications.routes';
 import { telemetryRouter } from './telemetry.routes';
+import { websiteRouter } from './website.routes';
 
 export const apiRouter = Router();
 
@@ -30,3 +31,4 @@ apiRouter.use('/admin', adminRouter);
 apiRouter.use('/simulation', simulationRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/telemetry', telemetryRouter);
+apiRouter.use('/website', websiteRouter);

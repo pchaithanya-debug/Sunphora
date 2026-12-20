@@ -26,7 +26,11 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const PUBLIC_ROUTES = ["/", "/login", "/register"];
+const PUBLIC_ROUTES = ["/", "/about", "/services", "/blog", "/careers", "/contact", "/clients-partners", "/testimonials", "/faqs", "/privacy-policy", "/terms-of-service", "/login", "/register"];
+
+function isPublicRoute(pathname: string) {
+  return PUBLIC_ROUTES.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -46,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,
-    enabled: !PUBLIC_ROUTES.includes(pathname),
+    enabled: !isPublicRoute(pathname),
   });
 
   const login = useCallback(

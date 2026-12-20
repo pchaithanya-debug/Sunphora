@@ -57,6 +57,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Administration",
     items: [
       { href: "/users", label: "Users", icon: Users, roles: ["SUPER_ADMIN", "FINANCE", "OWNER"] },
+      { href: "/website-cms", label: "Website CMS", icon: FileText, roles: ["SUPER_ADMIN"] },
       { href: "/settings", label: "Settings", icon: Settings, roles: ["SUPER_ADMIN"] },
       { href: "/notifications", label: "Notifications", icon: Bell },
       { href: "/profile", label: "Profile", icon: UserCircle, roles: ALL },

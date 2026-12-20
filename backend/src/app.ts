@@ -4,6 +4,7 @@ import cors from 'cors';
 import compression from 'compression';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
+import path from 'node:path';
 import { apiRouter } from './routes';
 import { openApiDocument } from './docs/openapi';
 import { parseCookieHeader } from './utils/cookies';
@@ -67,6 +68,8 @@ export function createApp() {
       },
     });
   });
+
+  app.use('/uploads/public', express.static(path.resolve(process.cwd(), 'uploads', 'public'), { fallthrough: false, maxAge: '1d' }));
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument, { customSiteTitle: 'Sunphora API Docs' }));
   app.get('/api/docs.json', (_req, res) => res.json(openApiDocument));
